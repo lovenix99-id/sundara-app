@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root { --bg1:#0a2a1b; --bg2:#041109; --accent:#7dffb0; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background: radial-gradient(circle at 30% 0%, var(--bg1), var(--bg2) 80%) fixed; color:#e8fff1; font-family: -apple-system, Roboto, "Segoe UI", sans-serif; }
+  #menu { padding: 16px 14px 40px; }
+  h1 { text-align:center; margin: 10px 0 4px; font-size: 26px; letter-spacing: .5px; color: var(--accent); }
+  .sub { text-align:center; opacity:.7; font-size: 13px; margin-bottom: 18px; }
+  #grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 12px; }
+  .sbtn { border:none; border-radius:18px; height:68px; font-size:16px; font-weight:700; letter-spacing:.3px; box-shadow: 0 4px 10px rgba(0,0,0,.45); }
+  .sbtn:active { transform: scale(.95); filter: brightness(1.15); }
+  #player-screen { display:none; flex-direction:column; height:100%; }
+  .bar { display:flex; align-items:center; gap:10px; padding:10px 12px; }
+  .bar .title { flex:1; font-weight:700; font-size:18px; }
+  .pill { border:none; border-radius:14px; padding:10px 16px; font-weight:700; font-size:15px; color:#04210f; background: var(--accent); }
+  .pill.dim { background:#1b4a33; color:#d8ffe8; }
+  .pill:disabled { opacity:.35; }
+  #stage { position:relative; width:100%; aspect-ratio:16/9; background:#000; }
+  #yt, #yt iframe { position:absolute; inset:0; width:100%; height:100%; }
+  #overlay { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; text-align:center;
+             background: radial-gradient(circle, #0f3a26, #04110a); z-index:5; padding:10px; }
+  #count { font-size:64px; font-weight:800; color:var(--accent); line-height:1; }
+  #msg { margin-top:8px; opacity:.85; }
+  #phase { text-align:center; padding:10px; opacity:.85; font-size:15px; }
+  .row { display:flex; gap:10px; padding:8px 12px; justify-content:center; }
+</style>
+</head>
+<body>
+<div id="menu">
+  <h1>Sarga Player</h1>
+  <div class="sub">Tap a Sarga &middot; DS plays first, then a 60s pause, then the Sarga</div>
+  <div id="grid"></div>
+</div>
+
+<div id="player-screen">
+  <div class="bar">
+    <button class="pill dim" onclick="goMenu()">&#8592; Menu</button>
+    <div class="title" id="ptitle"></div>
+  </div>
+  <div id="stage">
+    <div id="yt"></div>
+    <div id="overlay">
+      <div id="msg">Sarga begins in</div>
+      <div id="count">60</div>
+      <div class="row"><button class="pill" onclick="skipWait()">Skip wait</button></div>
+    </div>
+  </div>
+  <div id="phase"></div>
+  <div class="row">
+    <button class="pill dim" id="prev" onclick="startSarga(cur-1)">&#9664; Prev</button>
+    <button class="pill dim" onclick="startSarga(cur)">&#8635; Restart</button>
+    <button class="pill dim" id="next" onclick="startSarga(cur+1)">Next &#9654;</button>
+  </div>
+</div>
+
+<script>
+const DS_ID = '4Q-yILJcPx8';
+const MV_ID = 'Iq78oO-QNNQ';
+const PAUSE = 60;
+const STAMPS = ["00:00","39:15","50:30","01:00:30","01:06:17","01:13:47","01:22:29","01:27:35","01:29:58","01:44:27",
+"01:54:35","02:03:40","02:09:20","02:23:21","02:33:55","02:45:09","02:52:12","02:58:56","03:06:33","03:12:23",
+"03:21:20","03:30:19","03:42:50","03:48:41","04:00:56","04:06:15","04:19:20","04:32:11","04:38:44","04:41:30",
+"04:51:59","04:56:45","05:00:44","05:08:06","05:17:21","05:37:41","05:49:02","06:04:35","06:22:07","06:35:10",
+"06:41:21","06:47:13","06:57:21","07:03:19","07:08:04","07:12:14","07:21:39","07:33:14","07:49:49","07:54:44",
+"07:59:14","08:09:25","08:16:17","08:26:22","09:23:07","09:30:57","09:38:33","09:49:43","10:26:23","10:34:45",
+"10:37:30","10:43:21","10:52:20","10:58:58","11:07:33","11:13:42","11:17:08","11:25:21"];
+const START = STAMPS.map(s => s.split(':').map(Number).reduce((a,b)=>a*60+b,0));
+const N = START.length; // 68
+
+let player = null, apiReady = false, playerReady = false, pending = null;
+let cur = 0, phase = 'menu', timer = null;
+
+// ---- Menu ----
+function lum(r,g,b){ return 0.299*r+0.587*g+0.114*b; }
+function hslToRgb(h,s,l){
+  s/=100; l/=100;
+  const k=n=>(n+h/30)%12, a=s*Math.min(l,1-l);
+  const f=n=>l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));
+  return [Math.round(255*f(0)),Math.round(255*f(8)),Math.round(255*f(4))];
+}
+const grid = document.getElementById('grid');
+for (let i=0;i<N;i++){
+  const hue = (i*137.508) % 360;
+  const light = [52,60,46,56][i%4];
+  const [r,g,b] = hslToRgb(hue, 78, light);
+  const btn = document.createElement('button');
+  btn.className = 'sbtn';
+  btn.textContent = 'Sarga ' + (i+1);
+  btn.style.background = `rgb(${r},${g},${b})`;
+  btn.style.color = lum(r,g,b) > 150 ? '#10170f' : '#ffffff';
+  btn.onclick = () => startSarga(i);
+  grid.appendChild(btn);
+}
+
+// ---- YouTube ----
+function onYouTubeIframeAPIReady(){
+  apiReady = true;
+  player = new YT.Player('yt', {
+    width:'100%', height:'100%',
+    playerVars: { playsinline:1, rel:0, modestbranding:1, fs:1, origin:'https://www.youtube.com' },
+    events: { onReady: () => { playerReady = true; if (pending!==null){ const p=pending; pending=null; startSarga(p);} },
+              onStateChange: onState, onError: onErr }
+  });
+}
+const tag = document.createElement('script');
+tag.src = 'https://www.youtube.com/iframe_api';
+document.head.appendChild(tag);
+
+function setPhase(t){ document.getElementById('phase').textContent = t; }
+
+function startSarga(i){
+  if (i<0 || i>=N) return;
+  clearTimer();
+  cur = i;
+  document.getElementById('menu').style.display='none';
+  document.getElementById('player-screen').style.display='flex';
+  document.getElementById('ptitle').textContent = 'Sarga ' + (i+1);
+  document.getElementById('prev').disabled = (i===0);
+  document.getElementById('next').disabled = (i===N-1);
+  document.getElementById('overlay').style.display='none';
+  if (!playerReady){ pending = i; setPhase('Loading player…'); return; }
+  phase = 'ds';
+  setPhase('Playing DS (intro)');
+  player.loadVideoById({ videoId: DS_ID, startSeconds: 0 });
+}
+
+function startMV(){
+  phase = 'mv';
+  document.getElementById('overlay').style.display='none';
+  const opts = { videoId: MV_ID, startSeconds: START[cur] };
+  if (cur < N-1) opts.endSeconds = START[cur+1];   // stop exactly where the next Sarga begins
+  setPhase('Playing Sarga ' + (cur+1));
+  player.loadVideoById(opts);
+}
+
+function onState(e){
+  if (e.data === YT.PlayerState.ENDED){
+    if (phase === 'ds') startWait();
+    else if (phase === 'mv'){ phase='done'; setPhase('Sarga ' + (cur+1) + ' finished'); }
+  }
+}
+function onErr(e){
+  setPhase('Video error (' + e.data + '). Check connection or that embedding is allowed.');
+}
+
+function startWait(){
+  phase = 'wait';
+  let left = PAUSE;
+  const ov = document.getElementById('overlay');
+  const cnt = document.getElementById('count');
+  ov.style.display='flex';
+  cnt.textContent = left;
+  setPhase('Pause before Sarga ' + (cur+1));
+  clearTimer();
+  timer = setInterval(() => {
+    left--;
+    cnt.textContent = left;
+    if (left <= 0){ clearTimer(); startMV(); }
+  }, 1000);
+}
+function skipWait(){ clearTimer(); startMV(); }
+function clearTimer(){ if (timer){ clearInterval(timer); timer=null; } }
+
+function goMenu(){
+  clearTimer();
+  phase = 'menu';
+  pending = null;
+  try { if (playerReady) player.stopVideo(); } catch(e){}
+  document.getElementById('overlay').style.display='none';
+  document.getElementById('player-screen').style.display='none';
+  document.getElementById('menu').style.display='block';
+}
+// Called by the Android back button. Returns true if the app should close.
+function handleBack(){
+  if (phase !== 'menu'){ goMenu(); return false; }
+  return true;
+}
+</script>
+</body>
+</html>
